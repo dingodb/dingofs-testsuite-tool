@@ -182,7 +182,7 @@ run_deferred_notification() {
     if [[ -z "$email_to" ]] && [[ -z "$wechat" ]]; then
         return 0
     fi
-    if [[ ! -f "$manifest_path" ]]; then
+    if [[ ! -f "$manifest_path" && ! -f "$(dirname "$manifest_path")/notification.json" ]]; then
         echo "WARNING: Cannot send deferred notification; manifest not found: $manifest_path" >&2
         return 1
     fi
@@ -212,10 +212,11 @@ run_deferred_notification() {
             -e "WEBHOOK_URL=$(load_config webhook_url)"
         )
     fi
-    notify_cmd+=(
-        "$image" -c
-        "source /scripts/notify.sh && send_ai_manifest_notification /dtt-ai-run/$manifest_name"
-    )
+    if [[ -f "$manifest_dir/notification.json" ]]; then
+        notify_cmd+=( "$image" -c "cd /dingofs-integration-test && python3 -m src.ai_analysis.daily_email" )
+    else
+        notify_cmd+=( "$image" -c "source /scripts/notify.sh && send_ai_manifest_notification /dtt-ai-run/$manifest_name" )
+    fi
     "${notify_cmd[@]}"
 }
 
@@ -245,13 +246,18 @@ finalize_ai_run() {
         if [[ -n "$base_url" ]]; then
             analyzer_args+=(--base-url "$base_url")
         fi
-        if "$analyzer" "${analyzer_args[@]}"; then
+        local -a analyzer_cmd=("$analyzer")
+        if [[ "${DTT_AI_MODE:-}" == daily ]]; then
+            analyzer_cmd=(timeout -k 5s 895s "$analyzer" --timeout 850)
+        fi
+        if "${analyzer_cmd[@]}" "${analyzer_args[@]}"; then
             analysis_exit=0
         else
             analysis_exit=$?
         fi
         case "$analysis_exit" in
             0) ai_status_text="分析成功" ;;
+            124|137) ai_status_text="AI 分析超时，保留原始结果" ;;
             3) ai_status_text="AI 分析未调用（本次无最终 FAIL/ERROR）" ;;
             *) ai_status_text="AI 分析生成失败，原始测试结果不受影响" ;;
         esac
@@ -266,6 +272,10 @@ finalize_ai_run() {
         fi
     fi
 
+    if [[ -f "$run_dir/notification.json" && "$analysis_exit" == 0 ]]; then
+        cp "$publish_root/history/$DTT_AI_RUN_ID/analysis.json" "$run_dir/analysis.json" ||
+            ai_status_text="AI 分析读取失败，保留原始结果"
+    fi
     run_deferred_notification \
         "$run_dir/run_manifest.json" \
         "$original_report_url" \
@@ -631,7 +641,7 @@ DingoFS 存储性能测试工具 — 通过 Docker 容器运行存储性能测�
   dtt -t <工具> -s <场景> [选项]
 
 通用 AI 选项:
-  --ai-analysis       仅在最终 FAIL/ERROR 时使用宿主机 Codex 生成失败分析；默认关闭
+  --ai-analysis       分析失败、套件错误及未执行用例，结果写入原邮件，最多等待 15 分钟
 
 命令:
   config <子命令>    管理配置（testdir, output, image 等）
@@ -1444,7 +1454,7 @@ Daily Integration Test
   --report-url <URL>       已有报告服务的分组根 URL；设置后不在容器内启动报告服务
   --debug                  调试模式，仅跑 client 模块且保留容器
   --report-path <路径>     报告输出路径，映射到容器 /allure-report (默认: /output)
-  --ai-analysis            最终 FAIL/ERROR 时在宿主机生成 AI 失败分析
+  --ai-analysis            对失败、套件错误和未执行项进行分析并写入邮件，最长等待 15 分钟
   --help, -h               显示此帮助信息
 
 示例:
@@ -1771,10 +1781,13 @@ cmd_daily() {
     local ai_container_run_dir=""
     if [[ -n "$ai_analysis" ]]; then
         ai_report_root="${report_path:-$output}"
-        prepare_ai_run "$ai_report_root" "daily" "$daily_command" || return 1
-        # The host publishes here after the container exits. Precreate it as
-        # the caller so a root container cannot take ownership of the root.
-        mkdir -p "$ai_report_root/ai-analysis" || return 1
+        if ! mkdir -p "$ai_report_root/ai-analysis" ||
+           ! prepare_ai_run "$ai_report_root" "daily" "$daily_command"; then
+            echo "WARNING: Cannot prepare AI workspace, using normal notifications" >&2
+            ai_analysis=""
+        fi
+    fi
+    if [[ -n "$ai_analysis" ]]; then
         if [[ -n "$report_path" ]]; then
             ai_container_run_dir="/allure-report/.dtt-ai-work/${DTT_AI_RUN_ID}"
         else
@@ -1938,12 +1951,23 @@ cmd_daily() {
         echo "  Debug:       container will be preserved"
     fi
     if [[ -n "$ai_analysis" ]]; then
-        echo "  AI analysis: enabled (host Codex; final FAIL/ERROR only)"
+        echo "  AI analysis: enabled (host Codex; failures, suite errors and skipped cases)"
     fi
     echo ""
 
     local test_exit
-    if "${docker_cmd[@]}"; then
+    if [[ -n "$ai_analysis" ]]; then
+        # Capture only bounded diagnostic lines from this parallel Jenkins branch.
+        # PIPESTATUS keeps the test result independent of the log filter.
+        "${docker_cmd[@]}" 2>&1 | awk -v out="$DTT_AI_HOST_RUN_DIR/console-errors.txt" '
+            { print; fflush() }
+            / - ERROR - |^ERROR:|^RuntimeError:|^AssertionError:/ &&
+              tolower($0) !~ /secret|password|authorization|cookie|token|webhook|s3_ak|s3_sk|run_as_user|private key|access_key|accesskey/ {
+                lines[n++ % 60] = substr($0, 1, 320)
+            }
+            END { for (i = (n > 60 ? n - 60 : 0); i < n; i++) print lines[i % 60] > out }
+        ' && test_exit=${PIPESTATUS[0]} || test_exit=${PIPESTATUS[0]}
+    elif "${docker_cmd[@]}"; then
         test_exit=0
     else
         test_exit=$?
@@ -1972,6 +1996,10 @@ cmd_daily() {
                 [[ ! -f "$ai_report_root/allure-report-latest/index.html" ]] || \
                     original_report_url="http://${report_host_ip}:${ai_report_port}/allure-report-latest/index.html"
             fi
+        fi
+        if [[ -n "$report_url" ]]; then
+            ai_base_url="${report_url%/}/ai-analysis"
+            original_report_url=""
         fi
         finalize_ai_run \
             "$DTT_AI_HOST_RUN_DIR" \
@@ -4405,17 +4433,17 @@ LISTEN_IP="${MDS_PRIMARY%:*}"
 
 LD_PRELOAD=/lib64/libjemalloc.so.2 numactl --cpunodebind=0 --membind=0 \
     __DINGO_PATH__ cache start \
-    --id "$CACHE_ID" \
-    --cache_dir /mnt/cache1/remote_cache \
-    --cache_size_mb "$CACHE_SIZE_MB" \
-    --cache_eviction "$CACHE_EVICTION" \
-    --group_name "$CACHE_NAME" \
-    --listen_ip "$LISTEN_IP" \
-    --listen_port "$LISTEN_PORT" \
-    --log_dir /mnt/disk0/dingofs-autotest/remote_cache_log \
-    --mds_addrs __MDS_ADDRS__ \
-    --iodepth 1024 \
-    --daemonize
+    --id="$CACHE_ID" \
+    --cache_dir=/mnt/cache1/remote_cache \
+    --cache_size_mb="$CACHE_SIZE_MB" \
+    --cache_eviction="$CACHE_EVICTION" \
+    --group_name="$CACHE_NAME" \
+    --listen_ip="$LISTEN_IP" \
+    --listen_port="$LISTEN_PORT" \
+    --log_dir=/mnt/disk0/dingofs-autotest/remote_cache_log \
+    --mds_addrs=__MDS_ADDRS__ \
+    --iodepth=1024 \
+    --daemonize=true
 TOOL_EOF
             ;;
         deletefs)
@@ -4465,7 +4493,7 @@ TOOL_EOF
 FILTER="$1"
 
 echo "Querying cache members..."
-MEMBERS=$(__DINGO_PATH__ cache member list --mdsaddr __MDS_ADDR__ --format json 2>/dev/null)
+MEMBERS=$(__DINGO_PATH__ cache member list --mdsaddr=__MDS_ADDR__ --format=json 2>/dev/null)
 
 if [ -z "$MEMBERS" ]; then
     echo "No cache members found or command failed."
@@ -4484,7 +4512,7 @@ for m in members:
         print(mid + '|' + gname)
 " "$FILTER" | while IFS='|' read -r member_id group_name; do
     echo "Deleting member: $member_id (group: $group_name)"
-    __DINGO_PATH__ cache member delete "$member_id" --mdsaddr __MDS_ADDR__ --noconfirm --format json
+    __DINGO_PATH__ cache member delete "$member_id" --mdsaddr=__MDS_ADDR__ --noconfirm=true --format=json
 done
 
 echo "All matching cache members processed."
@@ -4493,13 +4521,13 @@ TOOL_EOF
         listcache)
             cat <<'TOOL_EOF'
 #!/bin/bash
-__DINGO_PATH__ cache member list --mdsaddr __MDS_ADDRS__
+__DINGO_PATH__ cache member list --mdsaddr=__MDS_ADDRS__
 TOOL_EOF
             ;;
         listgroup)
             cat <<'TOOL_EOF'
 #!/bin/bash
-__DINGO_PATH__ cache group list --mdsaddr __MDS_ADDRS__
+__DINGO_PATH__ cache group list --mdsaddr=__MDS_ADDRS__
 TOOL_EOF
             ;;
         edittrashdays)
@@ -5052,21 +5080,21 @@ if [[ -n "$CACHE_NAME" ]]; then
     __DINGO_PATH__ fs mount \
     "mds://__MDS_ADDR__/${FS_NAME}" \
     "${MOUNT_FOLDER}" \
-    --cache_dir "${BASE_DIR}/remote_cache/${FS_NAME}" \
-    --cache_store none \
-    --cache_group "${CACHE_NAME}" \
-    --fuse_max_threads 512 \
-    --fuse_enable_readdir_cache false \
-    --log_dir "${BASE_DIR}/client_log/${FS_NAME}" \
-    --log_v 0 \
-    --log_level ERROR \
-    --vfs_dummy_server_port "${PORT}" \
-    --vfs_read_buffer_total_mb 32000 \
-    --vfs_write_buffer_total_mb 65536 \
-    --vfs_read_executor_thread 32 \
-    --vfs_prefetch_blocks 0 \
-    --connections 3 \
-    --daemonize true
+    --cache_dir="${BASE_DIR}/remote_cache/${FS_NAME}" \
+    --cache_store=none \
+    --cache_group="${CACHE_NAME}" \
+    --fuse_max_threads=512 \
+    --fuse_enable_readdir_cache=false \
+    --log_dir="${BASE_DIR}/client_log/${FS_NAME}" \
+    --log_v=0 \
+    --log_level=ERROR \
+    --vfs_dummy_server_port="${PORT}" \
+    --vfs_read_buffer_total_mb=32000 \
+    --vfs_write_buffer_total_mb=65536 \
+    --vfs_read_executor_thread=32 \
+    --vfs_prefetch_blocks=0 \
+    --connections=3 \
+    --daemonize=true
     )
 else
     CMD=(
@@ -5074,16 +5102,16 @@ else
     __DINGO_PATH__ fs mount \
     "mds://__MDS_ADDR__/${FS_NAME}" \
     "${MOUNT_FOLDER}" \
-    --cache_dir "${BASE_DIR}/local_cache/${FS_NAME}" \
-    --cache_store disk \
-    --fuse_max_threads 512 \
-    --log_dir "${BASE_DIR}/client_log/${FS_NAME}" \
-    --log_v 0 \
-    --vfs_dummy_server_port "${PORT}" \
-    --vfs_read_buffer_total_mb 8000 \
-    --vfs_write_buffer_total_mb 65536 \
-    --vfs_read_executor_thread 32 \
-    --daemonize true
+    --cache_dir="${BASE_DIR}/local_cache/${FS_NAME}" \
+    --cache_store=disk \
+    --fuse_max_threads=512 \
+    --log_dir="${BASE_DIR}/client_log/${FS_NAME}" \
+    --log_v=0 \
+    --vfs_dummy_server_port="${PORT}" \
+    --vfs_read_buffer_total_mb=8000 \
+    --vfs_write_buffer_total_mb=65536 \
+    --vfs_read_executor_thread=32 \
+    --daemonize=true
     )
 fi
 

@@ -133,6 +133,18 @@ class AnalyzerTest(unittest.TestCase):
         )
         return result, calls
 
+    def test_daily_skip_and_not_run_trigger_analysis_but_known_bug_does_not(self):
+        for state in ("SKIP", "NOT_RUN", "KNOWN_BUG"):
+            with self.subTest(state=state):
+                case_id = "20260911-210000-" + state.lower().replace("_", "")[:6].ljust(6, "a")
+                directory = self._make_run(run_id=case_id, status=state)
+                path = directory / "run_manifest.json"
+                data = json.loads(path.read_text())
+                data["mode"] = "daily"
+                path.write_text(json.dumps(data))
+                result, _ = self._run(directory, self.base / "public", self._make_codex())
+                self.assertEqual(result.returncode, 3 if state == "KNOWN_BUG" else 0, result.stderr)
+
     def test_pass_manifest_does_not_execute_codex(self):
         run_dir = self._make_run(status="PASS")
         codex = self._make_codex(exec_exit=99)
