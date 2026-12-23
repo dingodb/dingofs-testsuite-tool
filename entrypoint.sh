@@ -252,7 +252,7 @@ show_smoke_help() {
   3. xfstest -s quick
   4. int_quota (env_<编号>_quota，仅两个指定 quota 用例)
   5. int_basic_file_operation (env_<编号>_smoke，全部用例)
-  6. int_client (env_40_dingofs，run-level smoke)
+  6. int_client (env_40_daily_client，run-level smoke)
   7. int_cache_node (env_40_dingofs，run-level smoke)
   8. int_dirstat (env_<编号>_dirstat，smoke 目录)
   9. int_hot_upgrade (env_<编号>_hotupgrade_multi，smoke 目录)
@@ -3194,7 +3194,8 @@ smoke_int_env() {
     case "$1" in
         quota)                echo "${base_env}_quota" ;;
         basic_file_operation) echo "${base_env}_smoke" ;;
-        client|cache_node)    echo "env_40_dingofs" ;;
+        client)               echo "env_40_daily_client" ;;
+        cache_node)           echo "env_40_dingofs" ;;
         dirstat)              echo "${base_env}_dirstat" ;;
         hot_upgrade)          echo "${base_env}_hotupgrade_multi" ;;
         mds_manage)           echo "${base_env}_mds_manage" ;;

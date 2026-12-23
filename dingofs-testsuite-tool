@@ -876,9 +876,9 @@ DingoFS 存储性能测试工具 — 通过 Docker 容器运行存储性能测�
     hot_upgrade         env_126_hotupgrade_multi
     xattr               env_126_xattr
     warmup              env_126_warmup
-    client              env_40_dingofs
+    client              env_40_daily_client
     cache_node          env_40_dingofs
-    fault               env_40_dingofs (chaos)
+    fault               env_79_dingofs (chaos)
     mds_manage          env_126_mds_manage
 
   选项:
@@ -1357,7 +1357,7 @@ Smoke Test Suite
     3. xfstest -s quick
     4. quota (env_126_quota，仅 verify_fs_capacity.yaml 和 verify_fs_quota.yaml)
     5. basic_file_operation (env_126_smoke，全部用例)
-    6. client (env_40_dingofs，run-level smoke)
+    6. client (env_40_daily_client，run-level smoke)
     7. cache_node (env_40_dingofs，run-level smoke)
     8. dirstat (env_126_dirstat，smoke 目录)
     9. hot_upgrade (env_126_hotupgrade_multi，smoke 目录)

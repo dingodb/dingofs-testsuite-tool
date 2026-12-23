@@ -340,7 +340,7 @@ class SmokeSuiteTest(unittest.TestCase):
                 "--reruns", "2",
             ],
             [
-                "run_tests.py", "client", "--env", "env_40_dingofs",
+                "run_tests.py", "client", "--env", "env_40_daily_client",
                 "--run-level", "smoke", "--reruns", "2",
             ],
             [
@@ -431,7 +431,7 @@ class SmokeSuiteTest(unittest.TestCase):
                 ("quota", "env_127_quota"),
                 ("quota", "env_127_quota"),
                 ("basic_file_operation", "env_127_smoke"),
-                ("client", "env_40_dingofs"),
+                ("client", "env_40_daily_client"),
                 ("cache_node", "env_40_dingofs"),
                 ("dirstat", "env_127_dirstat"),
                 ("hot_upgrade", "env_127_hotupgrade_multi"),
