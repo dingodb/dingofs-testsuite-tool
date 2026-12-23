@@ -53,3 +53,14 @@ else
     rm -f "$custom_catalog"
     ln -s "../../var/catalog/custom.yaml" "$custom_catalog"
 fi
+
+# Align the packaged env79 DNS injector and service template with the
+# Beijing filesystem profiles without editing the upstream chaos checkout.
+env79_dir="$CHAOS_ROOT/config/environments"
+if [[ -f "$env79_dir/cluster_10_220_70_79_dingofs.yaml" ]]; then
+    sed -i 's/minio126[.]dingofs[.]test/minio-bj.dingofs.test/g' "$env79_dir/cluster_10_220_70_79_dingofs.yaml"
+    grep -Fq 'minio-bj.dingofs.test' "$env79_dir/cluster_10_220_70_79_dingofs.yaml"
+fi
+if [[ -f "$env79_dir/dingofs-minio-fault-proxy.service" ]]; then
+    sed -i 's#http://172[.]30[.]14[.]126:9198#http://10.220.32.18:9198#g' "$env79_dir/dingofs-minio-fault-proxy.service"
+fi
