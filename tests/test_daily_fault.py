@@ -55,6 +55,12 @@ class DailyFaultTest(unittest.TestCase):
             )
             return result, args, identity
 
+    def test_daily_beijing_storage_only_for_client(self):
+        result, args, _ = self._run_daily(extra_args="--include client,cache_node")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("client --env env_40_daily_client", args[-1])
+        self.assertIn("cache_node --env env_40_dingofs", args[-1])
+
     def test_daily_runs_fault_with_external_chaos_paths(self):
         result, args, identity = self._run_daily()
 

@@ -1872,8 +1872,11 @@ cmd_daily() {
                 warmup)
                     py_cmd+=" warmup --env env_${env}_warmup"
                     ;;
-                client|cache_node)
-                    py_cmd+=" ${daily_module} --env env_40_dingofs"
+                client)
+                    py_cmd+=" client --env env_40_daily_client"
+                    ;;
+                cache_node)
+                    py_cmd+=" cache_node --env env_40_dingofs"
                     ;;
                 mds_manage)
                     py_cmd+=" mds_manage --env env_${env}_mds_manage"
