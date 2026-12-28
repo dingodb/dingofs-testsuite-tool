@@ -1735,6 +1735,22 @@ cmd_daily() {
         docker_cmd+=("-v" "${fault_identity}:/tmp/dtt-rocky_70:ro")
     fi
 
+    # Leave defaults to run_tests.py. Allow explicit per-build switches.
+    local daily_switch
+    for daily_switch in DINGOFS_FAST_SHELL DINGOFS_DAILY_PARALLEL DINGOFS_QUOTA_STANDBY DINGOFS_PERSISTENT_SSH; do
+        case "${!daily_switch-}" in
+            0|1) docker_cmd+=("-e" "$daily_switch=${!daily_switch}") ;;
+            "") ;;
+            *) echo "Error: $daily_switch accepts only 0 or 1" >&2; return 1 ;;
+        esac
+    done
+
+    case "${DINGOFS_QUOTA_WORKERS-}" in
+        1|2) docker_cmd+=("-e" "DINGOFS_QUOTA_WORKERS=$DINGOFS_QUOTA_WORKERS") ;;
+        "") ;;
+        *) echo "Error: DINGOFS_QUOTA_WORKERS accepts only 1 or 2" >&2; return 1 ;;
+    esac
+
     # Query once, at report generation time. Only daily receives this opt-in.
     # SSH credentials stay on the host and are read-only runtime mounts.
     docker_cmd+=("-e" "DTT_JENKINS_CONSISTENCY=1")
